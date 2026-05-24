@@ -1,0 +1,34 @@
+{
+  "name": "deepseek-api-monitor",
+  "productName": "DeepSeek Monitor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A macOS desktop monitor for DeepSeek API usage.",
+  "main": "dist-electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "postinstall": "electron-rebuild -f -w better-sqlite3",
+    "dev": "node scripts/build-renderer.mjs && esbuild electron/main.ts electron/preload.ts --bundle --platform=node --target=node20 --external:electron --external:better-sqlite3 --outdir=dist-electron --out-extension:.js=.cjs && electron .",
+    "build": "node scripts/build-renderer.mjs && esbuild electron/main.ts electron/preload.ts --bundle --platform=node --target=node20 --external:electron --external:better-sqlite3 --outdir=dist-electron --out-extension:.js=.cjs",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --target=node20 --external:electron --external:better-sqlite3 --outdir=dist-electron --out-extension:.js=.cjs",
+    "package:mac": "node scripts/package-mac.mjs",
+    "preview": "node scripts/build-renderer.mjs && esbuild electron/main.ts electron/preload.ts --bundle --platform=node --target=node20 --external:electron --external:better-sqlite3 --outdir=dist-electron --out-extension:.js=.cjs && electron .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.9.1",
+    "electron": "^35.0.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^3.7.1",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
+  }
+}
