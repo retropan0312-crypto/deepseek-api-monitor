@@ -41,12 +41,38 @@ async function ensureUsagePage(win: BrowserWindow) {
 
 async function isLoggedIn(win: BrowserWindow) {
   const url = win.webContents.getURL();
-  if (url.includes("/sign_in") || url.includes("/sign_up")) return false;
+  // Still on any login/auth page
+  if (/sign_in|sign_up|login|log-in|auth/.test(url)) return false;
 
   try {
     return Boolean(
       await win.webContents.executeJavaScript(`
-        Boolean(localStorage.getItem("userToken") || localStorage.getItem("token") || document.body.innerText.includes("用量信息"))
+        (async () => {
+          // 1. Try an authenticated API call (most reliable)
+          try {
+            const res = await fetch("/api/v0/usage?page=1&page_size=1", { credentials: "include" });
+            if (res.ok) return true;
+          } catch {}
+
+          // 2. Scan all localStorage keys for anything auth-related
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const key = localStorage.key(i);
+              if (key && /token|auth|session|credential|jwt|access/i.test(key)) {
+                const val = localStorage.getItem(key);
+                if (val && val.length > 10) return true;
+              }
+            }
+          } catch {}
+
+          // 3. Check dashboard-like page content
+          try {
+            const text = document.body?.innerText || "";
+            return /使用量|用量|usage|dashboard|余额|消费|模型/i.test(text);
+          } catch {
+            return false;
+          }
+        })()
       `)
     );
   } catch {
@@ -71,9 +97,13 @@ async function waitForLogin(win: BrowserWindow) {
         return;
       }
 
-      if (await isLoggedIn(win)) {
-        cleanup();
-        resolve(true);
+      try {
+        if (await isLoggedIn(win)) {
+          cleanup();
+          resolve(true);
+        }
+      } catch {
+        // isLoggedIn threw; will retry on next navigation event
       }
     };
 
@@ -82,6 +112,7 @@ async function waitForLogin(win: BrowserWindow) {
       try {
         if (!win.isDestroyed()) {
           win.webContents.off("did-navigate", check);
+          win.webContents.off("did-navigate-in-page", check);
           win.webContents.off("did-finish-load", check);
           win.off("closed", onClosed);
         }
@@ -96,6 +127,7 @@ async function waitForLogin(win: BrowserWindow) {
     };
 
     win.webContents.on("did-navigate", check);
+    win.webContents.on("did-navigate-in-page", check);
     win.webContents.on("did-finish-load", check);
     win.on("closed", onClosed);
     check();
