@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { RefreshCw, ShieldCheck, UserRoundCheck } from "lucide-react";
+import { RefreshCw, ShieldCheck, Trash2, UserRoundCheck } from "lucide-react";
 
 type SettingsProps = {
   status: string;
@@ -8,6 +8,7 @@ type SettingsProps = {
 
 export default function SettingsView({ status, onSync }: SettingsProps) {
   const [syncing, setSyncing] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [message, setMessage] = useState(status);
 
   async function handleSync() {
@@ -50,6 +51,31 @@ export default function SettingsView({ status, onSync }: SettingsProps) {
           <strong>本地保存</strong>
           <span>不保存 API Key；仅通过 DeepSeek 开放平台同步余额、usage、费用估算和用量快照。</span>
         </div>
+      </div>
+
+      <div className="settings-form">
+        <label>应用数据</label>
+        <button
+          className="danger-button settings-sync-button"
+          disabled={resetting}
+          type="button"
+          onClick={async () => {
+            if (!window.confirm("确定要重置所有应用数据吗？此操作不可撤销。")) return;
+            setResetting(true);
+            setMessage("正在重置数据");
+            try {
+              await window.deepseekMonitor.resetData();
+              setMessage("数据已重置");
+            } catch (error) {
+              setMessage(error instanceof Error ? error.message : "重置失败");
+            } finally {
+              setResetting(false);
+            }
+          }}
+        >
+          <Trash2 size={16} />
+          {resetting ? "重置中" : "重置数据"}
+        </button>
       </div>
 
       <div className="settings-status">{message}</div>

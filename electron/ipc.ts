@@ -1,5 +1,5 @@
 import { ipcMain } from "electron";
-import { getDashboardSummary, insertUsageRecord, SummaryRange } from "./database";
+import { getDashboardSummary, insertUsageRecord, resetDatabase, SummaryRange } from "./database";
 import { syncUsageHistory } from "./historySync";
 import { importUsageFile } from "./importer";
 import { type UsagePayload } from "./pricing";
@@ -19,4 +19,9 @@ export function registerIpcHandlers() {
   ipcMain.handle("usage:importFile", () => importUsageFile());
 
   ipcMain.handle("usage:syncHistory", (_event, interactive = true) => syncUsageHistory(Boolean(interactive)));
+
+  ipcMain.handle("app:resetData", () => {
+    resetDatabase();
+    return { ok: true };
+  });
 }

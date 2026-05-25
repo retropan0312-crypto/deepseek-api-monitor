@@ -55,6 +55,7 @@ export type MonitorApi = {
     message: string;
   }>;
   recordUsage: (payload: unknown) => Promise<unknown>;
+  resetData: () => Promise<{ ok: boolean }>;
 };
 
 declare global {

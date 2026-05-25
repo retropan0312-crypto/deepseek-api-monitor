@@ -335,6 +335,14 @@ export function getLatestBalanceSnapshot(): BalanceSnapshot | null {
   return row ? (JSON.parse(row.payload) as BalanceSnapshot) : null;
 }
 
+export function resetDatabase() {
+  getDb().exec(`
+    DELETE FROM usage_records;
+    DELETE FROM balance_snapshots;
+    DELETE FROM settings;
+  `);
+}
+
 export function getDashboardSummary(range: SummaryRange): DashboardSummary {
   const today = new Date();
   const rangeStart = dateKeyFromIso(addDays(today, -(range - 1)).toISOString());
