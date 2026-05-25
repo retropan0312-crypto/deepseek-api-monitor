@@ -211,9 +211,12 @@ export async function syncUsageHistory(interactive = true): Promise<HistorySyncR
         return { ok: false, needsLogin: true, months: [], inserted: 0, skipped: 0, message: "未完成 DeepSeek 开放平台登录。" };
       }
 
-      await ensureUsagePage(win);
+      // Login successful — hide window and return to app immediately
+      win.hide();
+      app.focus();
     }
 
+    await ensureUsagePage(win);
     await syncBalanceSnapshot(win);
 
     const months: SyncMonthResult[] = [];
