@@ -1,24 +1,37 @@
-import { Activity, CalendarDays, Coins, Database, Download, KeyRound, RefreshCw, Send } from "lucide-react";
-import ModelUsage from "./ModelUsage";
-import StatCard from "./StatCard";
-import TokenBarChart from "./TokenBarChart";
-import { formatCompactNumber, formatInteger, formatSpend } from "./format";
-import { DashboardSummary, SummaryRange } from "../types";
+import {
+  BarChart3,
+  Box,
+  Database,
+  Download,
+  RefreshCw,
+  Settings,
+  Trash2,
+  Zap
+} from "lucide-react";
+import { type DashboardSummary, type SummaryRange } from "../types";
+import { formatBalance, formatCompactNumber, formatInteger, formatSpend, shortDate } from "./format";
+import { useEffect, useRef, useState } from "react";
 
 type DashboardProps = {
   loading: boolean;
+  panel: "left" | "right";
   range: SummaryRange;
   setRange: (range: SummaryRange) => void;
   status: string;
   summary: DashboardSummary | null;
-  onFetchBalance: () => void;
-  onImportUsage: () => void;
+  syncing: boolean;
+  onSync: () => void;
+  onImportFile: () => void;
+  onRefresh: () => void;
+  onResetData: () => void;
 };
 
 function balanceValue(summary: DashboardSummary | null): string {
-  const first = summary?.balance?.balances[0];
-  if (!first) return "--";
-  return `${first.currency} ${first.totalBalance}`;
+  const balances = summary?.balance?.balances ?? [];
+  const cny = balances.find((item) => item.currency === "CNY");
+  const nonZero = balances.find((item) => Number(item.totalBalance) > 0);
+  const first = cny ?? nonZero ?? balances[0];
+  return first ? formatBalance(first.currency, first.totalBalance) : "--";
 }
 
 function balanceDetail(summary: DashboardSummary | null): string {
@@ -26,86 +39,255 @@ function balanceDetail(summary: DashboardSummary | null): string {
   return summary.balance.isAvailable ? "账户可用" : "余额不可用";
 }
 
-export default function Dashboard({
-  loading,
-  range,
-  setRange,
-  status,
-  summary,
-  onFetchBalance,
-  onImportUsage
-}: DashboardProps) {
+function modelTitle(model: string, index: number): string {
+  if (model.includes("v4-flash") || model.includes("chat")) return "V4 Flash";
+  if (model.includes("reasoner")) return "V4 Pro";
+  return model || `模型 ${index + 1}`;
+}
+
+function modelIconClass(model: string, index: number): string {
+  if (model.includes("reasoner") || index % 2 === 1) return "violet";
+  return "";
+}
+
+function displayModels(summary: DashboardSummary | null) {
+  const models = summary?.models ?? [];
+  if (models.length) return models.slice(0, 2);
+
+  return [
+    {
+      model: "deepseek-chat",
+      requestCount: 0,
+      totalTokens: 0,
+      spendUsd: 0,
+      spendCny: 0,
+      promptTokens: 0,
+      completionTokens: 0
+    },
+    {
+      model: "deepseek-reasoner",
+      requestCount: 0,
+      totalTokens: 0,
+      spendUsd: 0,
+      spendCny: 0,
+      promptTokens: 0,
+      completionTokens: 0
+    }
+  ];
+}
+
+function chartData(summary: DashboardSummary | null, range: SummaryRange) {
+  const rows = (summary?.daily ?? []).slice(-range);
+  if (rows.length) return rows;
+
+  const today = new Date();
+  return Array.from({ length: range }, (_, index) => {
+    const d = new Date(today);
+    d.setDate(d.getDate() - (range - 1 - index));
+    return {
+      date: d.toISOString().slice(0, 10),
+      totalTokens: 0,
+      spendUsd: 0,
+      spendCny: 0,
+      requestCount: 0
+    };
+  });
+}
+
+function TokenBars({
+  daily,
+  compact = false
+}: {
+  daily: Array<{ date: string; totalTokens: number }>;
+  compact?: boolean;
+}) {
+  const max = Math.max(...daily.map((item) => item.totalTokens), 1);
+
+  const columns = daily.length;
+  const gap = compact ? 9 : columns > 14 ? 6 : 18;
   return (
-    <div className={loading ? "dashboard is-loading" : "dashboard"}>
-      <section className="top-strip">
-        <div className="status-pill">
-          <span className="signal on" />
-          <KeyRound size={15} />
-          <span>DeepSeek 开放平台</span>
-        </div>
+    <div className={compact ? "ds-bars ds-bars-compact" : "ds-bars"} style={compact ? undefined : { gridTemplateColumns: `repeat(${columns}, 1fr)`, columnGap: `${gap}px` }}>
+      {daily.map((item) => {
+        const height = item.totalTokens > 0 ? Math.max((item.totalTokens / max) * 100, compact ? 8 : 10) : 6;
+        return (
+          <div className="ds-bar-wrap" key={item.date}>
+            <div className="ds-bar-value">{item.totalTokens ? formatCompactNumber(item.totalTokens) : "0"}</div>
+            <div className="ds-bar" style={{ height: `${height}%` }} />
+            <div className="ds-bar-label">{shortDate(item.date)}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
-        <div className="range-control" aria-label="统计范围">
-          <button className={range === 7 ? "selected" : ""} type="button" onClick={() => setRange(7)}>
-            7 天
-          </button>
-          <button className={range === 30 ? "selected" : ""} type="button" onClick={() => setRange(30)}>
-            30 天
-          </button>
-        </div>
-      </section>
+export default function Dashboard({ loading, panel, range, setRange, status, summary, syncing, onSync, onImportFile, onRefresh, onResetData }: DashboardProps) {
+  const [showSettings, setShowSettings] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const account = summary?.platformAccount;
+  const models = displayModels(summary);
+  const daily = chartData(summary, range);
+  const maxTokens = Math.max(...models.map((item) => item.totalTokens), 1);
+  const compactDaily = daily.slice(-7);
 
-      <section className="stats-grid">
-        <StatCard
-          accent="violet"
-          detail={balanceDetail(summary)}
-          icon={<Coins size={20} />}
-          label="账户余额"
-          value={balanceValue(summary)}
-        />
-        <StatCard
-          accent="amber"
-          detail={`${range} 天 ${formatSpend(summary?.rangeSpendUsd ?? 0, summary?.rangeSpendCny ?? 0)}`}
-          icon={<CalendarDays size={20} />}
-          label="本月消费"
-          value={formatSpend(summary?.monthSpendUsd ?? 0, summary?.monthSpendCny ?? 0)}
-        />
-        <StatCard
-          accent="cyan"
-          detail={`${range} 天 ${formatInteger(summary?.rangeRequestCount ?? 0)} 次`}
-          icon={<Send size={20} />}
-          label="API 请求次数"
-          value={formatInteger(summary?.requestCount ?? 0)}
-        />
-        <StatCard
-          accent="green"
-          detail={`${range} 天 ${formatCompactNumber(summary?.rangeTokens ?? 0)}`}
-          icon={<Database size={20} />}
-          label="总 Tokens"
-          value={formatCompactNumber(summary?.totalTokens ?? 0)}
-        />
-      </section>
+  const okStatuses = ["就绪", "已同步"];
+  const statusClass = syncing ? "syncing" : okStatuses.includes(status) || status.startsWith("导入完成") || status === "已取消导入" || status === "数据已重置" ? "ready" : "alert";
 
-      <section className="main-grid">
-        <ModelUsage models={summary?.models ?? []} />
-        <TokenBarChart daily={summary?.daily ?? []} />
-      </section>
+  useEffect(() => {
+    if (!showSettings) return;
+    const handler = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setShowSettings(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showSettings]);
 
-      <footer className="footer-strip">
-        <div className="status-line">
-          <Activity size={15} />
-          <span>{status}</span>
-        </div>
-        <div className="footer-actions">
-          <button className="text-button" type="button" onClick={onImportUsage}>
-            <Download size={15} />
-            同步历史
-          </button>
-          <button className="text-button" type="button" onClick={onFetchBalance}>
-            <RefreshCw size={15} />
-            同步余额
-          </button>
-        </div>
-      </footer>
+  const leftPanel = (
+    <section className="monitor-window monitor-window-left">
+          <div className="monitor-content">
+            <header className="monitor-titlebar">
+              <div className="monitor-logo" aria-hidden="true" />
+              <div className="monitor-name">DeepSeek Monitor</div>
+              <div className={`monitor-status ${statusClass}`}>{status}</div>
+              <div className="monitor-actions">
+                <button className="monitor-icon-btn" disabled={loading} title="刷新" type="button" onClick={onRefresh}>
+                  <RefreshCw size={14} className={loading ? "spin" : ""} />
+                </button>
+                <div className="settings-wrap" ref={settingsRef}>
+                  <button className="monitor-icon-btn" title="设置" type="button" onClick={() => setShowSettings((v) => !v)}>
+                    <Settings size={14} />
+                  </button>
+                  {showSettings && (
+                    <div className="settings-popup">
+                      <button type="button" onClick={() => { setShowSettings(false); onImportFile(); }}>
+                        <Download size={14} /> 导入文件
+                      </button>
+                      <button type="button" className="danger" onClick={() => { setShowSettings(false); onResetData(); }}>
+                        <Trash2 size={14} /> 重置数据
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            <section className="monitor-tile balance-tile">
+              <div className="balance-metric">
+                <div className="tile-label">
+                  <Database size={14} />
+                  账户余额
+                </div>
+                <div className="balance-value">{balanceValue(summary)}</div>
+                <div className="balance-status">{balanceDetail(summary)}</div>
+              </div>
+              <div className="balance-metric">
+                <div className="tile-label">
+                  <BarChart3 size={14} />
+                  本月消费
+                </div>
+                <div className="spend-value">{formatSpend(summary?.monthSpendUsd ?? 0, summary?.monthSpendCny ?? 0)}</div>
+                <div className="metric-sub">{range} 天 {formatSpend(summary?.rangeSpendUsd ?? 0, summary?.rangeSpendCny ?? 0)}</div>
+              </div>
+            </section>
+
+            {models.map((model, index) => {
+              const ratio = model.totalTokens > 0 ? Math.max((model.totalTokens / maxTokens) * 100, 4) : 3;
+              const iconClass = modelIconClass(model.model, index);
+              return (
+                <section className="monitor-tile model-tile" key={model.model}>
+                  <div className={iconClass ? `model-icon ${iconClass}` : "model-icon"}>
+                    {iconClass ? <Box size={22} /> : <Zap size={22} />}
+                  </div>
+                  <div className="model-main">
+                    <div className="model-name">{modelTitle(model.model, index)}</div>
+                    <div className="model-sub">{formatInteger(model.totalTokens)} Tokens</div>
+                    <div className="model-track">
+                      <span className={iconClass ? "model-fill violet" : "model-fill"} style={{ width: `${ratio}%` }} />
+                    </div>
+                  </div>
+                  <div className="model-cost">
+                    {formatSpend(model.spendUsd, model.spendCny)}
+                    <span>{formatInteger(model.requestCount)} 次</span>
+                  </div>
+                </section>
+              );
+            })}
+
+            <section className="monitor-tile trend-tile">
+              <div className="section-head">
+                <div className="tile-label">
+                  <BarChart3 size={14} />
+                  消耗趋势
+                  <div className="range-toggle">
+                    <button className={range === 7 ? "active" : ""} type="button" onClick={() => setRange(7)}>7天</button>
+                    <button className={range === 30 ? "active" : ""} type="button" onClick={() => setRange(30)}>30天</button>
+                  </div>
+                </div>
+                <div className="section-total">合计 {formatCompactNumber(summary?.rangeTokens ?? 0)}</div>
+              </div>
+              <TokenBars daily={compactDaily} compact />
+            </section>
+          </div>
+        </section>
+  );
+
+  const rightPanel = (
+    <section className="monitor-window monitor-window-right">
+          <div className="monitor-content">
+            <header className="monitor-titlebar">
+              <div className="monitor-logo" aria-hidden="true" />
+              <div className="monitor-name">DeepSeek Monitor</div>
+              <div className={`monitor-status ${statusClass}`}>{status}</div>
+            </header>
+
+            <section className="monitor-tile user-tile">
+              <div className="user-avatar">{(account?.displayName ?? "D").slice(0, 1).toUpperCase()}</div>
+              <div>
+                <div className="user-name">{account?.displayName ?? "未登录 DeepSeek"}</div>
+                <div className="user-meta">
+                  {account?.email ?? account?.phone ?? account?.userId ?? "登录后显示账号信息"}
+                  {account?.syncedAt ? ` · ${new Date(account.syncedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 已同步` : ""}
+                </div>
+              </div>
+              {account ? (
+                <div className="login-pill">已登录</div>
+              ) : (
+                <button className="login-pill login-btn" type="button" disabled={syncing} onClick={onSync}>{syncing ? "登录中…" : "登录"}</button>
+              )}
+            </section>
+
+            <section className="stat-row">
+              <div className="monitor-tile stat-tile">
+                <div className="stat-title">API 请求次数</div>
+                <div className="stat-value">{formatInteger(summary?.requestCount ?? 0)}</div>
+              </div>
+              <div className="monitor-tile stat-tile">
+                <div className="stat-title">Tokens</div>
+                <div className="stat-value">{formatInteger(summary?.totalTokens ?? 0)}</div>
+              </div>
+            </section>
+
+            <section className="monitor-tile daily-tile">
+              <div className="section-head">
+                <div>
+                  <div>按日 Token 消耗</div>
+                  <span>{range === 7 ? "最近 7 天" : "最近 30 天"}</span>
+                </div>
+                <div className="section-total">{formatCompactNumber(summary?.rangeTokens ?? 0)}</div>
+              </div>
+              <TokenBars daily={daily} />
+            </section>
+          </div>
+        </section>
+  );
+
+  return (
+    <div aria-busy={loading || syncing} className={loading ? "dashboard is-loading" : "dashboard"}>
+      <div className="monitor-stage">
+        {panel === "left" ? leftPanel : rightPanel}
+      </div>
     </div>
   );
 }

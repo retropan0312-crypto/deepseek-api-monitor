@@ -80,7 +80,7 @@ open "release/DeepSeek Monitor.app"
 
 ## How Usage Sync Works
 
-Click `登录并同步` or `同步历史`. The app opens DeepSeek Platform if needed, uses the signed-in web session to download the monthly usage export, parses the usage CSV files, and inserts rows into SQLite:
+Click `登录并同步` in Settings or `同步` on the dashboard. The app opens DeepSeek Platform if needed, uses the signed-in web session to download the monthly usage export, parses the usage CSV files, and inserts rows into SQLite:
 
 ```text
 created_at

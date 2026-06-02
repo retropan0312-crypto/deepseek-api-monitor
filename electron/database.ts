@@ -28,6 +28,7 @@ export type SummaryRange = 7 | 30;
 
 export type DashboardSummary = {
   balance: BalanceSnapshot | null;
+  platformAccount: PlatformAccount | null;
   monthSpendUsd: number;
   monthSpendCny: number;
   requestCount: number;
@@ -52,6 +53,15 @@ export type DashboardSummary = {
     spendCny: number;
     requestCount: number;
   }>;
+};
+
+export type PlatformAccount = {
+  displayName: string;
+  email?: string;
+  phone?: string;
+  userId?: string;
+  currency?: string;
+  syncedAt: string;
 };
 
 export type BalanceSnapshot = {
@@ -189,6 +199,21 @@ export function getSetting(key: string): string | null {
   return row?.value ?? null;
 }
 
+export function savePlatformAccount(account: PlatformAccount) {
+  saveSetting("platform_account", JSON.stringify(account));
+}
+
+export function getPlatformAccount(): PlatformAccount | null {
+  const value = getSetting("platform_account");
+  if (!value) return null;
+
+  try {
+    return JSON.parse(value) as PlatformAccount;
+  } catch {
+    return null;
+  }
+}
+
 export function insertUsageRecord(input: UsageRecordInput) {
   const createdAt = input.createdAt ?? new Date().toISOString();
   const usage = input.usage;
@@ -253,7 +278,7 @@ export function insertUsageRecord(input: UsageRecordInput) {
 
 export function importUsageRecords(records: ImportedUsageRecordInput[]) {
   const insert = getDb().prepare(
-    `INSERT OR IGNORE INTO usage_records (
+    `INSERT INTO usage_records (
       created_at,
       date_key,
       model,
@@ -285,12 +310,29 @@ export function importUsageRecords(records: ImportedUsageRecordInput[]) {
       NULL,
       @sourceRef,
       'import'
-    )`
+    )
+    ON CONFLICT(source_ref) WHERE source_ref IS NOT NULL DO UPDATE SET
+      created_at = excluded.created_at,
+      date_key = excluded.date_key,
+      model = excluded.model,
+      request_count = excluded.request_count,
+      prompt_tokens = excluded.prompt_tokens,
+      completion_tokens = excluded.completion_tokens,
+      total_tokens = excluded.total_tokens,
+      prompt_cache_hit_tokens = excluded.prompt_cache_hit_tokens,
+      prompt_cache_miss_tokens = excluded.prompt_cache_miss_tokens,
+      reasoning_tokens = excluded.reasoning_tokens,
+      estimated_cost_usd = excluded.estimated_cost_usd,
+      cost_cny = excluded.cost_cny,
+      source = excluded.source`
   );
+  const exists = getDb().prepare("SELECT 1 FROM usage_records WHERE source_ref = ? LIMIT 1");
 
   const run = getDb().transaction((items: ImportedUsageRecordInput[]) => {
     let inserted = 0;
+    let updated = 0;
     for (const item of items) {
+      const alreadyExists = Boolean(exists.get(item.sourceRef));
       const info = insert.run({
         createdAt: item.createdAt,
         dateKey: dateKeyFromIso(item.createdAt),
@@ -303,14 +345,20 @@ export function importUsageRecords(records: ImportedUsageRecordInput[]) {
         costCny: item.costCny ?? 0,
         sourceRef: item.sourceRef
       });
-      inserted += Number(info.changes);
+      if (!alreadyExists && info.changes > 0) {
+        inserted += 1;
+      } else if (alreadyExists && info.changes > 0) {
+        updated += 1;
+      }
     }
-    return inserted;
+    return { inserted, updated };
   });
+  const result = run(records);
 
   return {
     received: records.length,
-    inserted: run(records)
+    inserted: result.inserted,
+    updated: result.updated
   };
 }
 
@@ -421,6 +469,7 @@ export function getDashboardSummary(range: SummaryRange): DashboardSummary {
 
   return {
     balance: getLatestBalanceSnapshot(),
+    platformAccount: getPlatformAccount(),
     monthSpendUsd: Number(month.spendUsd ?? 0),
     monthSpendCny: Number(month.spendCny ?? 0),
     requestCount: totals.requestCount,

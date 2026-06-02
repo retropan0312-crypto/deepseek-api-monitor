@@ -1,24 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
-import { BarChart3, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Dashboard from "./components/Dashboard";
-import SettingsView from "./components/Settings";
 import { DashboardSummary, SummaryRange } from "./types";
 
-type View = "dashboard" | "settings";
-
 export default function App() {
-  const [view, setView] = useState<View>("dashboard");
+  const panel = new URLSearchParams(window.location.search).get("panel") === "right" ? "right" : "left";
   const [range, setRange] = useState<SummaryRange>(7);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [status, setStatus] = useState("就绪");
+  const autoSyncStarted = useRef(false);
+  const syncInFlight = useRef<Promise<void> | null>(null);
+  const refreshRef = useRef<(...args: Parameters<typeof refresh>) => ReturnType<typeof refresh>>(null!);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options: { updateStatus?: boolean } = {}) => {
     setLoading(true);
     try {
       const nextSummary = await window.deepseekMonitor.getSummary(range);
       setSummary(nextSummary);
-      setStatus("已同步");
+      if (options.updateStatus !== false) {
+        setStatus("已同步");
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "同步失败");
     } finally {
@@ -26,92 +28,117 @@ export default function App() {
     }
   }, [range]);
 
+  refreshRef.current = refresh;
+
   useEffect(() => {
     refresh();
   }, [refresh]);
 
+  // 跨窗口同步：左面板同步完成后通知右面板刷新
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("deepseek-monitor");
+      channel.addEventListener("message", () => refresh());
+    } catch {
+      // BroadcastChannel 在某些 Electron 版本可能不支持
+    }
+    return () => channel?.close();
+  }, [refresh]);
+
+  const syncPlatformUsage = useCallback(
+    async (interactive: boolean, automatic = false) => {
+      if (syncInFlight.current) return syncInFlight.current;
+
+      const syncTask = (async () => {
+        setSyncing(true);
+        setStatus(interactive ? "正在同步官网数据" : "正在检测 DeepSeek 登录态");
+
+        try {
+          const result = await window.deepseekMonitor.syncHistory(interactive);
+          if (!result.needsLogin) {
+            await refreshRef.current({ updateStatus: false });
+            setStatus(result.message);
+            try { new BroadcastChannel("deepseek-monitor").postMessage("sync"); } catch {}
+          } else if (!automatic) {
+            setStatus(result.message);
+          } else {
+            setStatus(result.message);
+          }
+        } catch (error) {
+          setStatus(error instanceof Error ? error.message : "同步失败");
+        } finally {
+          setSyncing(false);
+          syncInFlight.current = null;
+        }
+      })();
+
+      syncInFlight.current = syncTask;
+      return syncTask;
+    },
+    [refresh]
+  );
+
+  useEffect(() => {
+    if (autoSyncStarted.current) return;
+    autoSyncStarted.current = true;
+    if (panel === "left") syncPlatformUsage(false, true);
+  }, [panel, syncPlatformUsage]);
+
   async function handleFetchBalance() {
-    setStatus("正在同步官网数据");
+    await syncPlatformUsage(true);
+  }
+
+  async function handleRefreshFromWebsite() {
+    await syncPlatformUsage(false);
+  }
+
+  async function handleImportFile() {
+    setStatus("正在导入文件…");
     try {
-      const result = await window.deepseekMonitor.syncHistory(true);
-      await refresh();
-      setStatus(result.message);
+      const result = await window.deepseekMonitor.importUsageFile();
+      if (result.filePath) {
+        await refresh({ updateStatus: false });
+        setStatus(`导入完成：新增 ${result.inserted} 条，更新 ${result.updated} 条`);
+      } else {
+        setStatus("已取消导入");
+      }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "同步失败");
+      setStatus(error instanceof Error ? error.message : "导入失败");
     }
   }
 
-  async function handleImportUsage() {
-    setStatus("正在同步历史用量");
+  async function handleResetData() {
+    const confirmed = window.confirm("确定要重置所有数据吗？此操作不可撤销，所有用量记录和余额快照将被删除。");
+    if (!confirmed) return;
+    setStatus("正在重置数据…");
     try {
-      const result = await window.deepseekMonitor.syncHistory(true);
-      await refresh();
-      setStatus(result.message);
+      await window.deepseekMonitor.resetData();
+      await refresh({ updateStatus: false });
+      setStatus("数据已重置");
+      try { new BroadcastChannel("deepseek-monitor").postMessage("sync"); } catch {}
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "历史用量同步失败");
+      setStatus(error instanceof Error ? error.message : "重置失败");
     }
-  }
-
-  async function handlePlatformSync() {
-    setStatus("正在同步历史用量");
-    try {
-      const result = await window.deepseekMonitor.syncHistory(true);
-      setStatus(result.message);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "历史用量同步失败");
-    }
-    await refresh();
-    setView("dashboard");
   }
 
   return (
-    <main className="app-shell">
-      <header className="titlebar">
-        <div className="brand">
-          <span className="brand-mark">
-            <Sparkles size={16} />
-          </span>
-          <span>DeepSeek Monitor</span>
-        </div>
-
-        <nav className="window-actions" aria-label="窗口操作">
-          <button
-            className={view === "dashboard" ? "icon-button active" : "icon-button"}
-            type="button"
-            title="仪表盘"
-            onClick={() => setView("dashboard")}
-          >
-            <BarChart3 size={17} />
-          </button>
-          <button className="icon-button" type="button" title="刷新" onClick={refresh}>
-            <RefreshCw size={16} />
-          </button>
-          <button
-            className={view === "settings" ? "icon-button active" : "icon-button"}
-            type="button"
-            title="设置"
-            onClick={() => setView("settings")}
-          >
-            <Settings size={16} />
-          </button>
-        </nav>
-      </header>
-
-      <section className="content">
-        {view === "dashboard" ? (
-          <Dashboard
-            loading={loading}
-            range={range}
-            setRange={setRange}
-            status={status}
-            summary={summary}
-            onFetchBalance={handleFetchBalance}
-            onImportUsage={handleImportUsage}
-          />
-        ) : (
-          <SettingsView status={status} onSync={handlePlatformSync} />
-        )}
-      </section>
-    </main>
+    <div className="app-shell">
+      <main className="main-content">
+        <Dashboard
+          loading={loading}
+          panel={panel}
+          range={range}
+          setRange={setRange}
+          status={status}
+          summary={summary}
+          syncing={syncing}
+          onSync={handleFetchBalance}
+          onRefresh={handleRefreshFromWebsite}
+          onImportFile={handleImportFile}
+          onResetData={handleResetData}
+        />
+      </main>
+    </div>
   );
 }

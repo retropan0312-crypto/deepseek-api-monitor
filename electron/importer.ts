@@ -10,6 +10,7 @@ type ImportResult = {
   filePath: string | null;
   received: number;
   inserted: number;
+  updated: number;
   skipped: number;
 };
 
@@ -129,8 +130,8 @@ function aggregateDeepSeekZip(filePath: string): ImportedUsageRecordInput[] {
         totalTokens: item.totalTokens,
         estimatedCostUsd: item.estimatedCostUsd,
         costCny: item.costCny,
-        requestCount: Math.max(item.requestCount, 1),
-        sourceRef: `deepseek-export:${path.basename(filePath)}:${item.date}:${item.model}`
+        requestCount: Math.round(item.requestCount),
+        sourceRef: `deepseek-export:${item.date}:${item.model}`
       }));
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
@@ -219,7 +220,7 @@ function toImportRecord(row: CsvRow, filePath: string, index: number): ImportedU
     parseNumber(readByAliases(row, HEADER_ALIASES.totalTokens)) || promptTokens + completionTokens;
   const estimatedCostUsd = parseNumber(readByAliases(row, HEADER_ALIASES.spend));
   const rawRequestCount = parseNumber(readByAliases(row, HEADER_ALIASES.requestCount));
-  const requestCount = Math.max(Math.round(rawRequestCount), 1);
+  const requestCount = Math.round(rawRequestCount);
 
   if (!totalTokens && !estimatedCostUsd && !rawRequestCount) return null;
 
@@ -264,7 +265,8 @@ export function importUsageExportFile(filePath: string): ImportResult {
     filePath,
     received: imported.received,
     inserted: imported.inserted,
-    skipped: imported.received - imported.inserted
+    updated: imported.updated,
+    skipped: imported.received - imported.inserted - imported.updated
   };
 }
 
@@ -279,7 +281,7 @@ export async function importUsageFile(): Promise<ImportResult> {
   });
 
   if (result.canceled || !result.filePaths[0]) {
-    return { filePath: null, received: 0, inserted: 0, skipped: 0 };
+    return { filePath: null, received: 0, inserted: 0, updated: 0, skipped: 0 };
   }
 
   return importUsageExportFile(result.filePaths[0]);
