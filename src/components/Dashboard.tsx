@@ -3,6 +3,8 @@ import {
   Box,
   Database,
   Download,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Settings,
   Trash2,
@@ -14,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 
 type DashboardProps = {
   loading: boolean;
-  panel: "left" | "right";
+  panel: "left" | "right" | "mini";
   range: SummaryRange;
   setRange: (range: SummaryRange) => void;
   status: string;
@@ -24,7 +26,61 @@ type DashboardProps = {
   onImportFile: () => void;
   onRefresh: () => void;
   onResetData: () => void;
+  onSetWindowMode: (mode: "full" | "mini") => void;
 };
+
+type Account = DashboardSummary["platformAccount"];
+
+function maskEmail(email: string): string {
+  const [local, domain = ""] = email.split("@");
+  if (!local || !domain) return email;
+
+  const maskedLocal =
+    local.length <= 2
+      ? `${local[0] ?? "*"}*`
+      : `${local[0]}${"*".repeat(Math.min(Math.max(local.length - 2, 2), 6))}${local[local.length - 1]}`;
+  const domainParts = domain.split(".");
+  const domainName = domainParts[0] ?? "";
+  const suffix = domainParts.slice(1).join(".");
+  const maskedDomain =
+    domainName.length <= 1 ? `${domainName || "*"}*` : `${domainName[0]}${"*".repeat(Math.min(domainName.length - 1, 5))}`;
+
+  return suffix ? `${maskedLocal}@${maskedDomain}.${suffix}` : `${maskedLocal}@${maskedDomain}`;
+}
+
+function maskPhone(phone: string): string {
+  const compact = phone.replace(/\s+/g, "");
+  if (compact.length < 7) return compact.replace(/.(?=.{2})/g, "*");
+  return `${compact.slice(0, 3)}****${compact.slice(-4)}`;
+}
+
+function maskId(id: string): string {
+  if (id.length <= 4) return "*".repeat(id.length);
+  return `ID ${"*".repeat(Math.min(id.length - 4, 8))}${id.slice(-4)}`;
+}
+
+function isNumericId(value: string | undefined): boolean {
+  return Boolean(value && /^\d{5,}$/.test(value.trim()));
+}
+
+function accountTitle(account: Account): string {
+  if (!account) return "未登录 DeepSeek";
+  if (account.email) return maskEmail(account.email);
+  if (account.phone) return maskPhone(account.phone);
+  if (account.displayName && !isNumericId(account.displayName) && account.displayName !== "DeepSeek 账号") {
+    return account.displayName;
+  }
+  return "DeepSeek 账号";
+}
+
+function accountMeta(account: Account): string {
+  if (!account) return "登录后显示账号信息";
+  if (account.email) return maskEmail(account.email);
+  if (account.phone) return maskPhone(account.phone);
+  if (account.userId) return maskId(account.userId);
+  if (account.displayName && isNumericId(account.displayName)) return maskId(account.displayName);
+  return "账号信息已同步";
+}
 
 function balanceValue(summary: DashboardSummary | null): string {
   const balances = summary?.balance?.balances ?? [];
@@ -121,10 +177,12 @@ function TokenBars({
   );
 }
 
-export default function Dashboard({ loading, panel, range, setRange, status, summary, syncing, onSync, onImportFile, onRefresh, onResetData }: DashboardProps) {
+export default function Dashboard({ loading, panel, range, setRange, status, summary, syncing, onSync, onImportFile, onRefresh, onResetData, onSetWindowMode }: DashboardProps) {
   const [showSettings, setShowSettings] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
-  const account = summary?.platformAccount;
+  const account = summary?.platformAccount ?? null;
+  const accountName = accountTitle(account);
+  const accountInfo = accountMeta(account);
   const models = displayModels(summary);
   const daily = chartData(summary, range);
   const maxTokens = Math.max(...models.map((item) => item.totalTokens), 1);
@@ -154,6 +212,9 @@ export default function Dashboard({ loading, panel, range, setRange, status, sum
               <div className="monitor-actions">
                 <button className="monitor-icon-btn" disabled={loading} title="刷新" type="button" onClick={onRefresh}>
                   <RefreshCw size={14} className={loading ? "spin" : ""} />
+                </button>
+                <button className="monitor-icon-btn" title="小窗口模式" type="button" onClick={() => onSetWindowMode("mini")}>
+                  <Minimize2 size={14} />
                 </button>
                 <div className="settings-wrap" ref={settingsRef}>
                   <button className="monitor-icon-btn" title="设置" type="button" onClick={() => setShowSettings((v) => !v)}>
@@ -243,11 +304,11 @@ export default function Dashboard({ loading, panel, range, setRange, status, sum
             </header>
 
             <section className="monitor-tile user-tile">
-              <div className="user-avatar">{(account?.displayName ?? "D").slice(0, 1).toUpperCase()}</div>
+              <div className="user-avatar">{accountName.slice(0, 1).toUpperCase()}</div>
               <div>
-                <div className="user-name">{account?.displayName ?? "未登录 DeepSeek"}</div>
+                <div className="user-name">{accountName}</div>
                 <div className="user-meta">
-                  {account?.email ?? account?.phone ?? account?.userId ?? "登录后显示账号信息"}
+                  {accountInfo}
                   {account?.syncedAt ? ` · ${new Date(account.syncedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 已同步` : ""}
                 </div>
               </div>
@@ -283,10 +344,47 @@ export default function Dashboard({ loading, panel, range, setRange, status, sum
         </section>
   );
 
+  const miniPanel = (
+    <section className="monitor-window monitor-window-mini">
+      <div className="monitor-content mini-content">
+        <header className="monitor-titlebar mini-titlebar">
+          <div className="monitor-logo" aria-hidden="true" />
+          <div className="monitor-name">DeepSeek</div>
+          <div className={`monitor-status ${statusClass}`}>{status}</div>
+          <div className="monitor-actions">
+            <button className="monitor-icon-btn" disabled={loading || syncing} title="刷新" type="button" onClick={onRefresh}>
+              <RefreshCw size={14} className={loading || syncing ? "spin" : ""} />
+            </button>
+            <button className="monitor-icon-btn" title="完整模式" type="button" onClick={() => onSetWindowMode("full")}>
+              <Maximize2 size={14} />
+            </button>
+          </div>
+        </header>
+
+        <section className="mini-hero">
+          <div>
+            <div className="mini-label">账户余额</div>
+            <div className="mini-balance">{balanceValue(summary)}</div>
+          </div>
+          <div className={balanceDetail(summary) === "账户可用" ? "mini-login ready" : "mini-login"}>
+            {balanceDetail(summary)}
+          </div>
+        </section>
+
+        <section className="mini-token-card">
+          <span>Tokens</span>
+          <strong>{formatInteger(summary?.totalTokens ?? 0)}</strong>
+          <small>7天 {formatCompactNumber(summary?.rangeTokens ?? 0)}</small>
+        </section>
+
+      </div>
+    </section>
+  );
+
   return (
     <div aria-busy={loading || syncing} className={loading ? "dashboard is-loading" : "dashboard"}>
       <div className="monitor-stage">
-        {panel === "left" ? leftPanel : rightPanel}
+        {panel === "mini" ? miniPanel : panel === "left" ? leftPanel : rightPanel}
       </div>
     </div>
   );

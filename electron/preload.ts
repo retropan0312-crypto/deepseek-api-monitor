@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld("deepseekMonitor", {
   recordUsage: (payload: unknown) => ipcRenderer.invoke("usage:record", payload),
   importUsageFile: () => ipcRenderer.invoke("usage:importFile"),
   syncHistory: (interactive?: boolean) => ipcRenderer.invoke("usage:syncHistory", interactive),
+  setWindowMode: (mode: "full" | "mini") => ipcRenderer.invoke("window:setMode", mode),
   resetData: () => ipcRenderer.invoke("app:resetData")
 });

@@ -3,7 +3,8 @@ import Dashboard from "./components/Dashboard";
 import { DashboardSummary, SummaryRange } from "./types";
 
 export default function App() {
-  const panel = new URLSearchParams(window.location.search).get("panel") === "right" ? "right" : "left";
+  const panelParam = new URLSearchParams(window.location.search).get("panel");
+  const panel = panelParam === "right" || panelParam === "mini" ? panelParam : "left";
   const [range, setRange] = useState<SummaryRange>(7);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -82,7 +83,7 @@ export default function App() {
   useEffect(() => {
     if (autoSyncStarted.current) return;
     autoSyncStarted.current = true;
-    if (panel === "left") syncPlatformUsage(false, true);
+    if (panel === "left" || panel === "mini") syncPlatformUsage(false, true);
   }, [panel, syncPlatformUsage]);
 
   async function handleFetchBalance() {
@@ -91,6 +92,14 @@ export default function App() {
 
   async function handleRefreshFromWebsite() {
     await syncPlatformUsage(false);
+  }
+
+  async function handleWindowMode(mode: "full" | "mini") {
+    try {
+      await window.deepseekMonitor.setWindowMode(mode);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "窗口模式切换失败");
+    }
   }
 
   async function handleImportFile() {
@@ -137,6 +146,7 @@ export default function App() {
           onRefresh={handleRefreshFromWebsite}
           onImportFile={handleImportFile}
           onResetData={handleResetData}
+          onSetWindowMode={handleWindowMode}
         />
       </main>
     </div>

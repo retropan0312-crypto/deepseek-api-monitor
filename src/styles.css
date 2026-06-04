@@ -116,12 +116,19 @@ button {
 }
 
 .monitor-content {
+  -webkit-app-region: no-drag;
   position: relative;
   z-index: 1;
   height: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--module-gap);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.monitor-content::-webkit-scrollbar {
+  display: none;
 }
 
 .right-content {
@@ -129,6 +136,7 @@ button {
 }
 
 .monitor-titlebar {
+  -webkit-app-region: drag;
   height: 34px;
   display: flex;
   align-items: center;
@@ -671,4 +679,186 @@ button {
   padding: var(--tile-pad);
   display: flex;
   flex-direction: column;
+}
+
+.monitor-window-mini {
+  --window-pad: 14px;
+  --module-gap: 10px;
+  --tile-pad: 12px;
+}
+
+.mini-content {
+  overflow: hidden;
+}
+
+.mini-titlebar {
+  height: 28px;
+  padding-left: 74px;
+  gap: 7px;
+}
+
+.mini-titlebar .monitor-name {
+  font-size: 15px;
+}
+
+.mini-titlebar .monitor-status {
+  max-width: 58px;
+}
+
+.mini-hero {
+  min-height: 78px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: var(--tile-pad);
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(145deg, rgba(126, 199, 255, 0.12), rgba(149, 255, 102, 0.05)),
+    var(--tile);
+  border: 1px solid rgba(255,255,255,0.08);
+}
+
+.mini-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.mini-balance {
+  margin-top: 5px;
+  color: #7c86ff;
+  font-size: clamp(25px, 8vw, 34px);
+  line-height: 1;
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-login {
+  padding: 6px 8px;
+  border-radius: 999px;
+  color: var(--amber);
+  background: rgba(255,189,74,0.1);
+  border: 1px solid rgba(255,189,74,0.22);
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.mini-login.ready {
+  color: var(--green);
+  background: rgba(149,255,102,0.1);
+  border-color: rgba(149,255,102,0.2);
+}
+
+.mini-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--module-gap);
+}
+
+.mini-token-card {
+  min-height: 80px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(135deg, rgba(126, 199, 255, 0.1), transparent 46%),
+    linear-gradient(150deg, rgba(255,255,255,0.045), rgba(255,255,255,0)),
+    var(--tile);
+  border: 1px solid rgba(255,255,255,0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.07),
+    0 16px 40px rgba(0, 0, 0, 0.22);
+}
+
+.mini-token-card span {
+  display: block;
+  color: rgba(238,244,239,0.72);
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.mini-token-card strong {
+  display: block;
+  margin-top: 8px;
+  color: #7da0ff;
+  font-size: clamp(26px, 9vw, 32px);
+  line-height: 0.95;
+  font-weight: 950;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow:
+    0 0 18px rgba(105, 135, 255, 0.48),
+    0 0 34px rgba(105, 135, 255, 0.28);
+}
+
+.mini-token-card small {
+  display: block;
+  margin-top: 7px;
+  color: rgba(238,244,239,0.58);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-stat {
+  min-width: 0;
+  min-height: 58px;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  background: var(--tile);
+  border: 1px solid rgba(255,255,255,0.08);
+}
+
+.mini-stat span,
+.mini-account small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-stat strong {
+  display: block;
+  margin-top: 7px;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 950;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-account {
+  min-height: 45px;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  background: rgba(255,255,255,0.055);
+  border: 1px solid rgba(255,255,255,0.08);
+}
+
+.mini-account span {
+  display: block;
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-account small {
+  margin-top: 4px;
 }

@@ -26,6 +26,7 @@ type UsageResponseKind = "amount" | "cost";
 
 type UsageResponseCapture = {
   get: (kind: UsageResponseKind, year: number, month: number) => unknown;
+  getAccountHints: () => AccountHints;
   stop: () => void;
 };
 
@@ -56,6 +57,14 @@ export type ExportRequestDebug = {
   cookieCount: number;
   errorJson: unknown;
   timestamp: string;
+};
+
+type AccountHints = {
+  email?: string;
+  phone?: string;
+  userId?: string;
+  name?: string;
+  currency?: string;
 };
 
 export type HistorySyncResult = {
@@ -358,6 +367,9 @@ function usageResponseKey(kind: UsageResponseKind, year: number, month: number) 
 function startUsageResponseCapture(win: BrowserWindow): UsageResponseCapture {
   const captured = new Map<string, unknown>();
   const requestKinds = new Map<string, { kind: UsageResponseKind; year: number; month: number }>();
+  const accountRequestIds = new Set<string>();
+  const accountHints: AccountHints = {};
+  const accountPathPattern = /\/(user|users|account|accounts|profile|me|member|members)\b/i;
   const debug = win.webContents.debugger;
   let attached = false;
 
@@ -368,6 +380,7 @@ function startUsageResponseCapture(win: BrowserWindow): UsageResponseCapture {
   } catch {
     return {
       get: () => undefined,
+      getAccountHints: () => ({}),
       stop: () => undefined
     };
   }
@@ -381,6 +394,11 @@ function startUsageResponseCapture(win: BrowserWindow): UsageResponseCapture {
 
       try {
         const url = new URL(rawUrl);
+        const mimeType = typeof response?.mimeType === "string" ? response.mimeType : "";
+        if (accountPathPattern.test(url.pathname) && mimeType.includes("json")) {
+          accountRequestIds.add(requestId);
+        }
+
         const kind = url.pathname.endsWith("/api/v0/usage/amount")
           ? "amount"
           : url.pathname.endsWith("/api/v0/usage/cost")
@@ -398,6 +416,25 @@ function startUsageResponseCapture(win: BrowserWindow): UsageResponseCapture {
 
     if (method !== "Network.loadingFinished") return;
     const requestId = typeof params.requestId === "string" ? params.requestId : "";
+    if (accountRequestIds.has(requestId)) {
+      accountRequestIds.delete(requestId);
+      debug
+        .sendCommand("Network.getResponseBody", { requestId })
+        .then((bodyResult) => {
+          const bodyRecord = asRecord(bodyResult);
+          const rawBody = typeof bodyRecord?.body === "string" ? bodyRecord.body : "";
+          if (!rawBody) return;
+
+          const text = bodyRecord?.base64Encoded ? Buffer.from(rawBody, "base64").toString("utf8") : rawBody;
+          try {
+            mergeAccountHints(accountHints, accountHintsFromPayload(JSON.parse(text)));
+          } catch {
+            // Ignore non-JSON response bodies.
+          }
+        })
+        .catch(() => undefined);
+    }
+
     const request = requestKinds.get(requestId);
     if (!request) return;
 
@@ -422,6 +459,7 @@ function startUsageResponseCapture(win: BrowserWindow): UsageResponseCapture {
 
   return {
     get: (kind, year, month) => captured.get(usageResponseKey(kind, year, month)),
+    getAccountHints: () => ({ ...accountHints }),
     stop() {
       debug.off("message", onMessage);
       if (attached && debug.isAttached()) {
@@ -897,7 +935,227 @@ function findStringByKey(value: unknown, keys: string[]): string | undefined {
   return visit(value);
 }
 
-async function syncPlatformAccount(win: BrowserWindow) {
+function accountHintsFromPayload(value: unknown): AccountHints {
+  return {
+    email: findStringByKey(value, ["email", "mail", "user_email"]),
+    phone: findStringByKey(value, ["phone", "mobile", "phone_number", "mobile_phone"]),
+    userId: findStringByKey(value, ["user_id", "userid", "id", "uid", "account_id"]),
+    name: findStringByKey(value, ["name", "username", "display_name", "nickname", "full_name"]),
+    currency: findStringByKey(value, ["currency", "currency_code", "currencyCode"])
+  };
+}
+
+function mergeAccountHints(target: AccountHints, source: AccountHints) {
+  if (!target.email && source.email) target.email = source.email;
+  if (!target.phone && source.phone) target.phone = source.phone;
+  if (!target.userId && source.userId) target.userId = source.userId;
+  if (!target.name && source.name) target.name = source.name;
+  if (!target.currency && source.currency) target.currency = source.currency;
+}
+
+async function readBrowserAccountHints(win: BrowserWindow): Promise<AccountHints> {
+  try {
+    const hints = await win.webContents.executeJavaScript(`
+      (async () => {
+        const wantedKeys = {
+          email: ["email", "mail", "user_email"],
+          phone: ["phone", "mobile", "phone_number", "mobile_phone"],
+          userId: ["id", "user_id", "userid", "uid", "account_id"],
+          name: ["name", "username", "display_name", "nickname", "full_name"],
+          currency: ["currency", "currency_code", "currencyCode"]
+        };
+        const tokenLikeKey = /token|auth|credential|secret|password|access/i;
+        const seen = new Set();
+        const result = {};
+        const accountPathPattern = /\\/(user|users|account|accounts|profile|me|organization|member|members)\\b/i;
+
+        const normalize = (value) => typeof value === "string" ? value.trim() : "";
+        const assign = (field, value) => {
+          const next = normalize(value);
+          if (next && !result[field]) result[field] = next;
+        };
+        const fieldForKey = (key) => {
+          const normalized = String(key || "").toLowerCase();
+          for (const [field, keys] of Object.entries(wantedKeys)) {
+            if (keys.some((wanted) => normalized === wanted.toLowerCase() || normalized.endsWith("." + wanted.toLowerCase()))) {
+              return field;
+            }
+          }
+          return "";
+        };
+        const visit = (value, keyHint = "", depth = 0) => {
+          if (depth > 8) return;
+          if (value == null || seen.has(value)) return;
+          const field = fieldForKey(keyHint);
+
+          if (typeof value === "string") {
+            const text = value.trim();
+            if (!text) return;
+            if (field) assign(field, text);
+            if (field === "email") assign("email", text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i)?.[0] || "");
+            if (!result.phone) assign("phone", text.match(/(?:\\+?86[-\\s]?)?1[3-9]\\d{9}/)?.[0] || "");
+            if ((text.startsWith("{") && text.endsWith("}")) || (text.startsWith("[") && text.endsWith("]"))) {
+              try { visit(JSON.parse(text), keyHint, depth + 1); } catch {}
+            }
+            return;
+          }
+
+          if (typeof value === "number" && field === "userId") {
+            assign("userId", String(value));
+            return;
+          }
+
+          if (typeof value !== "object") return;
+          seen.add(value);
+
+          if (Array.isArray(value)) {
+            value.slice(0, 200).forEach((item) => visit(item, keyHint, depth + 1));
+            return;
+          }
+
+          for (const [key, item] of Object.entries(value)) {
+            if (tokenLikeKey.test(key)) continue;
+            visit(item, key, depth + 1);
+          }
+        };
+
+        for (const storage of [localStorage, sessionStorage]) {
+          try {
+            for (let index = 0; index < storage.length; index += 1) {
+              const key = storage.key(index);
+              if (!key) continue;
+              visit(storage.getItem(key), key);
+            }
+          } catch {}
+        }
+
+        for (const key of ["__NEXT_DATA__", "__NUXT_DATA__", "__INITIAL_STATE__", "__APOLLO_STATE__"]) {
+          try {
+            const el = document.getElementById(key);
+            if (el?.textContent) visit(el.textContent, key);
+          } catch {}
+        }
+
+        for (const key of ["__NEXT_DATA__", "__NUXT__", "__INITIAL_STATE__", "__APOLLO_STATE__", "__REACT_QUERY_STATE__"]) {
+          try { visit(window[key], key); } catch {}
+        }
+
+        const fetchAccountJson = async (endpoint) => {
+          try {
+            const response = await fetch(endpoint, {
+              credentials: "include",
+              headers: { Accept: "application/json, text/plain, */*" },
+              referrer: "https://platform.deepseek.com/usage",
+              referrerPolicy: "strict-origin-when-cross-origin"
+            });
+            const contentType = response.headers.get("content-type") || "";
+            if (!response.ok || !contentType.includes("json")) return;
+            visit(await response.json(), endpoint);
+          } catch {}
+        };
+
+        const knownEndpoints = [
+          "/users/get_user_summary",
+          "/users/current",
+          "/users/profile",
+          "/users/info",
+          "/api/v0/users/current",
+          "/api/v0/users/profile",
+          "/api/v0/users/info",
+          "/api/v0/user",
+          "/api/v0/user/current",
+          "/api/v0/user/profile",
+          "/api/v0/user/info",
+          "/api/v0/account",
+          "/api/v0/account/profile",
+          "/api/v0/account/info",
+          "/api/v0/profile",
+          "/api/v0/me"
+        ];
+        for (const endpoint of knownEndpoints) {
+          await fetchAccountJson(endpoint);
+          if (result.email) break;
+        }
+
+        try {
+          const seenUrls = new Set();
+          const urls = performance
+            .getEntriesByType("resource")
+            .map((entry) => entry.name)
+            .filter((url) => {
+              try {
+                const next = new URL(url, location.origin);
+                if (next.origin !== location.origin || seenUrls.has(next.href)) return false;
+                seenUrls.add(next.href);
+                return accountPathPattern.test(next.pathname);
+              } catch {
+                return false;
+              }
+            })
+            .slice(0, 20);
+          for (const url of urls) {
+            await fetchAccountJson(url);
+            if (result.email) break;
+          }
+        } catch {}
+
+        try {
+          if (indexedDB.databases) {
+            const databases = await indexedDB.databases();
+            for (const databaseInfo of databases.slice(0, 8)) {
+              if (!databaseInfo.name) continue;
+              await new Promise((resolve) => {
+                const request = indexedDB.open(databaseInfo.name);
+                request.onerror = () => resolve();
+                request.onsuccess = () => {
+                  const db = request.result;
+                  const stores = Array.from(db.objectStoreNames).slice(0, 12);
+                  if (!stores.length) {
+                    db.close();
+                    resolve();
+                    return;
+                  }
+
+                  let pending = stores.length;
+                  const done = () => {
+                    pending -= 1;
+                    if (pending <= 0) {
+                      db.close();
+                      resolve();
+                    }
+                  };
+
+                  for (const storeName of stores) {
+                    try {
+                      const tx = db.transaction(storeName, "readonly");
+                      const store = tx.objectStore(storeName);
+                      const getAll = store.getAll(undefined, 80);
+                      getAll.onerror = done;
+                      getAll.onsuccess = () => {
+                        visit(getAll.result, storeName);
+                        done();
+                      };
+                    } catch {
+                      done();
+                    }
+                  }
+                };
+              });
+            }
+          }
+        } catch {}
+
+        return result;
+      })()
+    `);
+
+    return asRecord(hints) ? (hints as AccountHints) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function syncPlatformAccount(win: BrowserWindow, capture?: UsageResponseCapture) {
   const endpoints = ["/users/get_user_summary", "/api/v0/users/current", "/api/v0/user", "/users/current"];
   let payload: unknown = null;
 
@@ -913,13 +1171,17 @@ async function syncPlatformAccount(win: BrowserWindow) {
     }
   }
 
-  const text = (await win.webContents.executeJavaScript("document.body.innerText")) as string;
+  const capturedHints = capture?.getAccountHints() ?? {};
+  const browserHints = await readBrowserAccountHints(win);
+  const hints: AccountHints = {};
+  mergeAccountHints(hints, capturedHints);
+  mergeAccountHints(hints, browserHints);
   const email =
-    findStringByKey(payload, ["email", "mail", "user_email"]) ?? text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];
-  const phone = findStringByKey(payload, ["phone", "mobile", "phone_number", "mobile_phone"]);
-  const userId = findStringByKey(payload, ["user_id", "userid", "id", "uid"]);
-  const name = findStringByKey(payload, ["name", "username", "display_name", "nickname"]);
-  const currency = findStringByKey(payload, ["currency"]);
+    findStringByKey(payload, ["email", "mail", "user_email"]) ?? hints.email;
+  const phone = findStringByKey(payload, ["phone", "mobile", "phone_number", "mobile_phone"]) ?? hints.phone;
+  const userId = findStringByKey(payload, ["user_id", "userid", "id", "uid", "account_id"]) ?? hints.userId;
+  const name = findStringByKey(payload, ["name", "username", "display_name", "nickname", "full_name"]) ?? hints.name;
+  const currency = findStringByKey(payload, ["currency", "currency_code", "currencyCode"]) ?? hints.currency;
   const displayName = email ?? phone ?? name ?? userId ?? "DeepSeek 账号";
   const account: PlatformAccount = {
     displayName,
@@ -1133,7 +1395,7 @@ export async function syncUsageHistory(interactive = true): Promise<HistorySyncR
 
     await ensureUsagePage(win);
     await waitForNetworkSettle(2200);
-    const account = await syncPlatformAccount(win);
+    const account = await syncPlatformAccount(win, usageCapture);
     await syncBalanceSnapshot(win);
 
     const months: SyncMonthResult[] = [];

@@ -93,6 +93,7 @@ export type MonitorApi = {
     diagnostics: SyncDiagnostics;
     message: string;
   }>;
+  setWindowMode: (mode: "full" | "mini") => Promise<{ ok: boolean }>;
   recordUsage: (payload: unknown) => Promise<unknown>;
   resetData: () => Promise<{ ok: boolean }>;
 };
